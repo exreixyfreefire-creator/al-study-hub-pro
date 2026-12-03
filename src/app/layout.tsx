@@ -21,17 +21,21 @@ const abhaya = Abhaya_Libre({ subsets: ['sinhala'], weight: ['400', '600', '700'
 const sinhalaSerif = Noto_Serif_Sinhala({ subsets: ['sinhala'], weight: ['400', '600', '700'], variable: '--font-sinhala-serif', display: 'swap' });
 
 export const metadata: Metadata = {
-  title: 'A/L Study Hub Pro — Sri Lanka Science & Maths',
+  title: 'Mind Spark — Sri Lanka A/L Science & Maths',
   description:
-    'Premium Offline-First Sri Lankan G.C.E. A/L Science & Maths PWA with Recordings & PDFs, Telegram Sync, Formula Vault, Schedule, Pomodoro & Gemini AI.',
+    'Mind Spark: Offline-First Sri Lankan G.C.E. A/L Science & Maths PWA with Class Recordings, Formula Vault, Schedule, Pomodoro, Study Games & Gemini AI.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'A/L Study Hub',
+    title: 'Mind Spark',
   },
   other: {
     'mobile-web-app-capable': 'yes',
+    'apple-mobile-web-app-capable': 'yes',
+    'apple-mobile-web-app-status-bar-style': 'black-translucent',
+    'full-screen': 'yes',
+    'browsermode': 'application',
   },
   icons: {
     icon: '/icons/icon-192.png',
@@ -40,17 +44,18 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#060b18',
+  themeColor: '#000000',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
+  userScalable: false,
   viewportFit: 'cover',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
-      lang="si"
+      lang="en"
       suppressHydrationWarning
       className={`${jakarta.variable} ${inter.variable} ${poppins.variable} ${outfit.variable} ${jetbrains.variable} ${sinhalaSans.variable} ${abhaya.variable} ${sinhalaSerif.variable}`}
     >

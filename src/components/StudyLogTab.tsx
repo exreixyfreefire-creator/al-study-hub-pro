@@ -1,7 +1,16 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Play, Pause, RotateCcw, Plus, History, Timer } from 'lucide-react';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Plus,
+  History,
+  Timer,
+  Maximize2,
+  Minimize2,
+} from 'lucide-react';
 import type { Language, StudyLogEntry, SubjectId } from '@/lib/types';
 import { SUBJECT_META, UI_TEXT } from '@/lib/i18n';
 
@@ -21,19 +30,16 @@ export default function StudyLogTab({
   const t = UI_TEXT[language];
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  // Pomodoro state (50/10 or 25/5)
   const [preset, setPreset] = useState<'50-10' | '25-5'>('50-10');
   const [secondsLeft, setSecondsLeft] = useState(50 * 60);
   const [running, setRunning] = useState(false);
+  const [blackFullscreen, setBlackFullscreen] = useState(false);
   const [pomoSubject, setPomoSubject] = useState<SubjectId>('maths');
   const [pomoTopic, setPomoTopic] = useState('Deep Focus Session');
 
-  // Manual Log
   const [manualSubject, setManualSubject] = useState<SubjectId>('bio');
   const [manualMinutes, setManualMinutes] = useState(60);
   const [manualTopic, setManualTopic] = useState('');
-
-  // Immutable Historical Calendar Archive
   const [selectedDate, setSelectedDate] = useState(todayStr);
 
   useEffect(() => {
@@ -60,6 +66,28 @@ export default function StudyLogTab({
     }, 1000);
     return () => clearInterval(id);
   }, [running, preset, pomoSubject, pomoTopic, onAddLog, onPlayChime]);
+
+  const toggleBlackFullscreen = async () => {
+    if (!blackFullscreen) {
+      setBlackFullscreen(true);
+      try {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        // iOS / older browser uses fixed black overlay seamlessly
+      }
+    } else {
+      setBlackFullscreen(false);
+      try {
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const switchPreset = (next: '50-10' | '25-5') => {
     setRunning(false);
@@ -88,18 +116,71 @@ export default function StudyLogTab({
   );
   const dayTotalMins = dayLogs.reduce((acc, item) => acc + item.minutes, 0);
 
+  const totalSecs = preset === '50-10' ? 50 * 60 : 25 * 60;
+  const pct = Math.round(((totalSecs - secondsLeft) / totalSecs) * 100);
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="space-y-5">
-      {/* Pomodoro Deep Focus Timer */}
+    <div className="space-y-5 animate-tab-enter">
+      {/* Pitch-Black AMOLED Fullscreen Pomodoro Overlay */}
+      {blackFullscreen && (
+        <div className="fixed inset-0 z-[100] bg-black text-white flex flex-col items-center justify-between p-6 sm:p-10 select-none animate-modal-pop">
+          <div className="w-full flex items-center justify-between max-w-3xl">
+            <span className="text-xs uppercase tracking-widest text-slate-400 font-semibold">
+              {SUBJECT_META[pomoSubject][language]} • {pomoTopic}
+            </span>
+            <button
+              type="button"
+              onClick={toggleBlackFullscreen}
+              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Minimize2 className="w-4 h-4" /> Exit Black Screen
+            </button>
+          </div>
+
+          <div className="text-center space-y-6 w-full max-w-2xl">
+            <div className="text-[22vw] sm:text-[130px] leading-none font-extrabold font-mono tracking-wider text-white">
+              {mm}:{ss}
+            </div>
+            <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <p className="text-xs text-slate-500">
+              AMOLED Pure Black Focus Mode — {running ? 'Deep Focus Running' : 'Paused'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setRunning((r) => !r)}
+              className="px-8 py-3.5 rounded-2xl bg-sky-500 hover:bg-sky-400 text-white font-bold text-sm flex items-center gap-2 shadow-lg"
+            >
+              {running ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+              {running ? 'Pause' : 'Start Focus'}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchPreset(preset)}
+              className="px-5 py-3.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm flex items-center gap-1.5"
+            >
+              <RotateCcw className="w-4 h-4" /> Reset
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Standard Pomodoro Card */}
       <div className="glass-card rounded-3xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-base flex items-center gap-2">
             <Timer className="w-5 h-5 text-sky-500" /> {t.pomodoroTitle}
           </h3>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => switchPreset('50-10')}
@@ -121,6 +202,13 @@ export default function StudyLogTab({
               }`}
             >
               25m / 5m
+            </button>
+            <button
+              type="button"
+              onClick={toggleBlackFullscreen}
+              className="px-3 py-1 rounded-xl bg-slate-950 text-white text-xs font-bold inline-flex items-center gap-1.5 border border-slate-700"
+            >
+              <Maximize2 className="w-3.5 h-3.5" /> Black Fullscreen
             </button>
           </div>
         </div>

@@ -4,10 +4,13 @@ import React, { useState } from 'react';
 import { Bell, BellOff, Plus, CheckCircle2, Trash2, Calendar, Volume2 } from 'lucide-react';
 import type { Language, ScheduleTask, SubjectId } from '@/lib/types';
 import { SUBJECT_META, UI_TEXT } from '@/lib/i18n';
+import { REMINDER_SOUNDS, type SoundId } from '@/lib/sounds';
 
 interface ScheduleTabProps {
   language: Language;
   tasks: ScheduleTask[];
+  reminderSound: SoundId;
+  onChangeSound: (sound: SoundId) => void;
   onAddTask: (task: ScheduleTask) => void;
   onToggleComplete: (id: string) => void;
   onToggleReminder: (id: string) => void;
@@ -18,6 +21,8 @@ interface ScheduleTabProps {
 export default function ScheduleTab({
   language,
   tasks,
+  reminderSound,
+  onChangeSound,
   onAddTask,
   onToggleComplete,
   onToggleReminder,
@@ -65,16 +70,27 @@ export default function ScheduleTab({
   );
 
   return (
-    <div className="space-y-5">
-      {/* Notification Permission & Chime Bar */}
+    <div className="space-y-5 animate-tab-enter">
+      {/* Loud Alarm Sound Selector & Notification Bar */}
       <div className="glass-card rounded-3xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs sm:text-sm">
-          <strong className="block">Exact-Time & 5-Minute Warning Alerts</strong>
+          <strong className="block">Loud Exact-Time &amp; 5-Minute Warning Alarms</strong>
           <span className="text-slate-500 dark:text-slate-400">
-            Status: <span className="font-semibold capitalize">{notifPermission}</span>
+            Browser Alerts: <span className="font-semibold capitalize">{notifPermission}</span>
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={reminderSound}
+            onChange={(e) => onChangeSound(e.target.value as SoundId)}
+            className="px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+          >
+            {REMINDER_SOUNDS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {language === 'si' ? s.labelSi : s.labelEn}
+              </option>
+            ))}
+          </select>
           {notifPermission !== 'granted' && (
             <button
               type="button"
@@ -87,9 +103,9 @@ export default function ScheduleTab({
           <button
             type="button"
             onClick={onTestChime}
-            className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-500/30 text-xs font-bold flex items-center gap-1.5"
           >
-            <Volume2 className="w-3.5 h-3.5" /> Test Chime
+            <Volume2 className="w-3.5 h-3.5" /> Test Loud Alarm
           </button>
         </div>
       </div>
@@ -148,7 +164,7 @@ export default function ScheduleTab({
               checked={reminderEnabled}
               onChange={(e) => setReminderEnabled(e.target.checked)}
             />
-            Alert me
+            Loud Alarm
           </label>
           <button
             type="submit"
@@ -169,7 +185,7 @@ export default function ScheduleTab({
           sortedTasks.map((task) => (
             <div
               key={task.id}
-              className={`glass-card rounded-2xl p-4 flex items-center justify-between gap-3 ${
+              className={`glass-card card-hover rounded-2xl p-4 flex items-center justify-between gap-3 ${
                 task.completed ? 'opacity-65' : ''
               }`}
             >
@@ -177,7 +193,7 @@ export default function ScheduleTab({
                 <button
                   type="button"
                   onClick={() => onToggleComplete(task.id)}
-                  className={`mt-0.5 p-1 rounded-full transition ${
+                  className={`mt-0.5 p-1 rounded-full ${
                     task.completed
                       ? 'text-emerald-500'
                       : 'text-slate-400 hover:text-emerald-500'
@@ -215,7 +231,7 @@ export default function ScheduleTab({
                       ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400'
                       : 'border-slate-300/60 dark:border-slate-700 text-slate-400'
                   }`}
-                  title="Toggle Reminder"
+                  title="Toggle Alarm"
                 >
                   {task.reminderEnabled ? (
                     <Bell className="w-4 h-4" />

@@ -1,10 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Lock,
-  GraduationCap,
   X,
   AlertCircle,
   CheckCircle2,
@@ -13,13 +12,22 @@ import {
   BookOpen,
 } from 'lucide-react';
 import type { StudentBatchYear, UserSession } from '@/lib/types';
-import { isFirebaseConfigured, signInWithGoogleFirebase } from '@/lib/firebase';
+import {
+  checkGoogleRedirectResult,
+  findUserProfileCloud,
+  isFirebaseConfigured,
+  saveUserProfileCloud,
+  signInWithGoogleFirebase,
+} from '@/lib/firebase';
 
 interface AuthGateProps {
   onAuthenticated: (session: UserSession) => void;
 }
 
-const REGISTERED_USERS_KEY = 'alhub_registered_accounts_v2';
+const REGISTERED_USERS_KEY = 'mindspark_registered_accounts_v1';
+const PENDING_SIGNUP_KEY = 'mindspark_pending_google_signup';
+const DUPLICATE_EMAIL_MSG =
+  'You have logged in before! So try another email or log in with your current email.';
 
 function getStoredAccounts(): Record<string, UserSession> {
   if (typeof window === 'undefined') return {};
@@ -38,14 +46,33 @@ function saveStoredAccount(email: string, session: UserSession) {
     map[email.toLowerCase()] = session;
     window.localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(map));
   } catch {
-    // ignore storage errors
+    // ignore
   }
+}
+
+function GoogleLogo({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 48 48" className={className} aria-hidden="true">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.2-.1-2.4-.4-3.5z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.2-.1-2.4-.4-3.5z" />
+    </svg>
+  );
 }
 
 function WhatsAppIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" fill="currentColor" className={className} aria-hidden="true">
       <path d="M16.004 2.667C8.64 2.667 2.667 8.64 2.667 16c0 2.353.615 4.651 1.784 6.673L2.667 29.333l6.835-1.751A13.28 13.28 0 0 0 16.004 29.333C23.368 29.333 29.333 23.36 29.333 16S23.368 2.667 16.004 2.667zm7.768 18.789c-.324.912-1.883 1.744-2.616 1.853-.669.099-1.517.14-2.448-.154-.563-.179-1.288-.418-2.212-.819-3.892-1.681-6.433-5.616-6.628-5.875-.194-.259-1.584-2.109-1.584-4.024 0-1.915 1.003-2.857 1.359-3.246.356-.389.778-.486 1.037-.486.259 0 .518.003.745.014.239.012.56-.091.876.669.324.778 1.102 2.693 1.199 2.888.097.194.162.421.032.68-.13.259-.194.421-.389.648-.194.227-.409.507-.583.68-.194.194-.396.405-.17.794.227.389 1.007 1.662 2.163 2.692 1.486 1.325 2.739 1.736 3.128 1.93.389.194.616.162.843-.097.227-.259.972-1.134 1.231-1.523.259-.389.518-.324.875-.194.356.13 2.268 1.07 2.657 1.264.389.194.648.292.745.454.097.162.097.94-.227 1.852z" />
+    </svg>
+  );
+}
+
+function TikTokIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
     </svg>
   );
 }
@@ -58,7 +85,6 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Admin Login Modal
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [adminUser, setAdminUser] = useState('');
   const [adminPass, setAdminPass] = useState('');
@@ -81,39 +107,104 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
     }).catch(() => {});
   };
 
+  useEffect(() => {
+    checkGoogleRedirectResult().then(async (res) => {
+      if (!res) return;
+      const pendingRaw = window.sessionStorage.getItem(PENDING_SIGNUP_KEY);
+      if (pendingRaw) {
+        window.sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+
+        // Block duplicate registration with an already registered email
+        const cloudExisting = await findUserProfileCloud(res.uid, res.email);
+        const localExisting = getStoredAccounts()[res.email.toLowerCase()];
+        if (cloudExisting || localExisting) {
+          setErrorMsg(DUPLICATE_EMAIL_MSG);
+          return;
+        }
+
+        const pending = JSON.parse(pendingRaw) as {
+          name: string;
+          batch: StudentBatchYear;
+          stream: 'bio' | 'maths';
+        };
+        const now = new Date().toISOString();
+        const session: UserSession = {
+          id: res.uid,
+          name: pending.name || res.name,
+          email: res.email,
+          photoURL: res.photoURL,
+          provider: 'google',
+          role: 'student',
+          stream: pending.stream,
+          batch: pending.batch,
+          createdAt: now,
+          lastActiveAt: now,
+        };
+        saveStoredAccount(res.email, session);
+        await saveUserProfileCloud(session);
+        trackUserAnalytics(session);
+        onAuthenticated(session);
+      } else {
+        const cloudUser = await findUserProfileCloud(res.uid, res.email);
+        const localUser = getStoredAccounts()[res.email.toLowerCase()];
+        const existing = cloudUser || localUser;
+        if (existing) {
+          const updated = { ...existing, id: res.uid, lastActiveAt: new Date().toISOString() };
+          saveStoredAccount(res.email, updated);
+          trackUserAnalytics(updated);
+          onAuthenticated(updated);
+        } else {
+          setErrorMsg("This Google account is not registered yet. Can't Log In? Register First.");
+          setMode('login');
+        }
+      }
+    });
+  }, [onAuthenticated]);
+
   const handleGoogleSignUp = async () => {
     setErrorMsg(null);
     if (!name.trim() || name.trim().length < 2) {
-      setErrorMsg('කරුණාකර ඔබේ සම්පූර්ණ නම ඇතුළත් කරන්න (Please enter your name).');
+      setErrorMsg('Please enter your full name.');
       return;
     }
     if (!batch) {
-      setErrorMsg('කරුණාකර ඔබේ A/L Batch එක (2027 / 2028 / 2029) තෝරන්න.');
+      setErrorMsg('Please select your A/L Exam Batch (2027 / 2028 / 2029).');
       return;
     }
     if (!stream) {
-      setErrorMsg('කරුණාකර ඔබේ Stream එක (Biology හෝ Combined Maths) තෝරන්න.');
+      setErrorMsg('Please select your Subject Stream (Biology or Combined Maths).');
+      return;
+    }
+    if (!isFirebaseConfigured) {
+      setErrorMsg(
+        'Google Sign-In is not configured. Please add NEXT_PUBLIC_FIREBASE_* keys in Vercel Environment Variables and redeploy.'
+      );
       return;
     }
 
     setLoading(true);
     try {
-      let email = `${name.trim().toLowerCase().replace(/\s+/g, '.')}@gmail.com`;
-      let uid = `stu_${Date.now().toString(36)}`;
+      window.sessionStorage.setItem(
+        PENDING_SIGNUP_KEY,
+        JSON.stringify({ name: name.trim(), batch, stream })
+      );
+      const res = await signInWithGoogleFirebase();
+      window.sessionStorage.removeItem(PENDING_SIGNUP_KEY);
 
-      if (isFirebaseConfigured) {
-        const res = await signInWithGoogleFirebase();
-        if (res) {
-          uid = res.uid;
-          email = res.email || email;
-        }
+      // Check if this email has already registered/logged in before
+      const cloudExisting = await findUserProfileCloud(res.uid, res.email);
+      const localExisting = getStoredAccounts()[res.email.toLowerCase()];
+      if (cloudExisting || localExisting) {
+        setErrorMsg(DUPLICATE_EMAIL_MSG);
+        return;
       }
 
       const now = new Date().toISOString();
       const session: UserSession = {
-        id: uid,
+        id: res.uid,
         name: name.trim(),
-        email,
+        email: res.email,
+        photoURL: res.photoURL,
         provider: 'google',
         role: 'student',
         stream,
@@ -122,16 +213,21 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
         lastActiveAt: now,
       };
 
-      saveStoredAccount(email, session);
+      saveStoredAccount(res.email, session);
+      await saveUserProfileCloud(session);
       trackUserAnalytics(session);
       onAuthenticated(session);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google Sign-Up cancelled';
-      setErrorMsg(
-        msg.includes('popup-closed-by-user')
-          ? 'Google පිවිසුම් කවුළුව වසා දමන ලදී. කරුණාකර නැවත උත්සාහ කරන්න.'
-          : msg
-      );
+      if (msg.includes('auth/unauthorized-domain')) {
+        setErrorMsg(
+          'Please add this domain to Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else if (msg.includes('popup-closed-by-user')) {
+        setErrorMsg('Google sign-in popup was closed. Please click again to continue.');
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -139,44 +235,47 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
 
   const handleGoogleLogIn = async () => {
     setErrorMsg(null);
+    if (!isFirebaseConfigured) {
+      setErrorMsg(
+        'Google Sign-In is not configured. Please add NEXT_PUBLIC_FIREBASE_* keys in Vercel Environment Variables and redeploy.'
+      );
+      return;
+    }
+
     setLoading(true);
     try {
-      let email = '';
-      let uid = '';
-      let displayName = '';
-
-      if (isFirebaseConfigured) {
-        const res = await signInWithGoogleFirebase();
-        if (res) {
-          uid = res.uid;
-          email = res.email || '';
-          displayName = res.name || '';
-        }
-      }
-
-      const stored = getStoredAccounts();
-      const existing = email ? stored[email.toLowerCase()] : Object.values(stored)[0];
+      const res = await signInWithGoogleFirebase();
+      // Check Cloud (Firestore + Google Sheets) FIRST so cross-device login (Laptop <-> iPhone <-> Android) works seamlessly!
+      const cloudExisting = await findUserProfileCloud(res.uid, res.email);
+      const localExisting = getStoredAccounts()[res.email.toLowerCase()];
+      const existing = cloudExisting || localExisting;
 
       if (!existing) {
-        setErrorMsg("ඔබේ ගිණුම තවම ලියාපදිංචි කර නැත. Can't Log In? Register First.");
+        setErrorMsg("This Google account is not registered yet. Can't Log In? Register First.");
         return;
       }
 
       const session: UserSession = {
         ...existing,
-        id: uid || existing.id,
-        name: existing.name || displayName || 'A/L Student',
+        id: res.uid,
+        photoURL: res.photoURL,
         lastActiveAt: new Date().toISOString(),
       };
+      saveStoredAccount(res.email, session);
+      await saveUserProfileCloud(session);
       trackUserAnalytics(session);
       onAuthenticated(session);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google Log-In failed';
-      setErrorMsg(
-        msg.includes('popup-closed-by-user')
-          ? 'Google පිවිසුම් කවුළුව වසා දමන ලදී. කරුණාකර නැවත උත්සාහ කරන්න.'
-          : msg
-      );
+      if (msg.includes('auth/unauthorized-domain')) {
+        setErrorMsg(
+          'Please add this domain to Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else if (msg.includes('popup-closed-by-user')) {
+        setErrorMsg('Google sign-in popup was closed. Please try again.');
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -194,14 +293,14 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
       });
       const data = await res.json();
       if (!res.ok || !data.authenticated) {
-        setAdminError(data.error || 'වැරදි පරිශීලක නාමය හෝ මුරපදය');
+        setAdminError(data.error || 'Invalid admin username or password');
         return;
       }
       const now = new Date().toISOString();
       onAuthenticated({
         id: 'admin_januzz',
         name: 'Admin Januzz',
-        email: 'admin@alstudyhub.lk',
+        email: 'admin@mindspark.lk',
         provider: 'admin',
         role: 'admin',
         stream: 'bio',
@@ -210,7 +309,7 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
         lastActiveAt: now,
       });
     } catch {
-      setAdminError('Admin සම්බන්ධතා දෝෂයකි');
+      setAdminError('Admin connection error');
     } finally {
       setLoading(false);
     }
@@ -218,46 +317,45 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
 
   return (
     <div className="min-h-screen study-canvas flex flex-col items-center justify-between px-4 py-8 text-slate-900 dark:text-slate-100">
-      <div className="w-full max-w-md my-auto space-y-6">
-        {/* Premium Brand Header */}
+      <div className="w-full max-w-md my-auto space-y-6 animate-tab-enter">
+        {/* Mind Spark Brand Header with MS Black & White Logo */}
         <div className="text-center space-y-2.5">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-sky-500 via-indigo-500 to-emerald-500 text-white shadow-xl shadow-sky-500/25 ring-4 ring-white/15">
-            <GraduationCap className="w-9 h-9" />
+          <div className="inline-flex items-center justify-center w-20 h-20 rounded-3xl overflow-hidden bg-black shadow-2xl ring-2 ring-white/20 animate-float">
+            <img src="/logo.png" alt="Mind Spark MS Logo" className="w-full h-full object-cover" />
           </div>
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              A/L STUDY HUB <span className="text-sky-500">PRO</span>
+              MIND <span className="text-sky-500">SPARK</span>
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-              ශ්‍රී ලංකා උසස් පෙළ විද්‍යා හා ගණිත අධ්‍යයන වේදිකාව • 2027 / 2028 / 2029
+            <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 opacity-70 mt-1">
+              (Projects By Januzz)
             </p>
           </div>
         </div>
 
-        {/* Professional Glass Auth Card */}
-        <div className="glass-card rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl">
+        {/* Auth Glass Card */}
+        <div className="glass-card rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl animate-card-in">
           <div className="text-center space-y-1">
             <h2 className="text-lg font-bold">
-              {mode === 'signup' ? 'Create Student Account' : 'Welcome Back'}
+              {mode === 'signup' ? 'Create Student Account' : 'Welcome Back to Mind Spark'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {mode === 'signup'
-                ? 'ඇතුළු වීමට පෙර ඔබේ නම, Batch එක සහ Stream එක අනිවාර්යයෙන්ම පුරවන්න'
-                : 'ඔබ ලියාපදිංචි වූ Google ගිණුමෙන් පිවිසෙන්න'}
+                ? 'Fill in your name, A/L batch, and stream before continuing'
+                : 'Sign in with your registered Google account from any device'}
             </p>
           </div>
 
           {mode === 'signup' ? (
             <div className="space-y-4">
-              {/* 1. Full Name */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-sky-500" /> ඔබේ නම (Your Name) *
+                  <User className="w-3.5 h-3.5 text-sky-500" /> Your Name *
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="උදා: කසුන් පෙරේරා"
+                  placeholder="Type your full name here"
                   value={name}
                   onChange={(e) => {
                     setName(e.target.value);
@@ -267,7 +365,6 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                 />
               </div>
 
-              {/* 2. Batch Selector (2027, 2028, 2029 ONLY) */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-emerald-500" /> A/L Exam Batch *
@@ -283,9 +380,9 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                           setBatch(yr);
                           setErrorMsg(null);
                         }}
-                        className={`py-2.5 rounded-xl text-sm font-bold border transition ${
+                        className={`py-2.5 rounded-xl text-sm font-bold border ${
                           active
-                            ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white border-transparent shadow-md shadow-sky-500/20'
+                            ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white border-transparent shadow-md shadow-sky-500/25'
                             : 'bg-white/70 dark:bg-slate-900/70 border-slate-300/70 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-sky-400'
                         }`}
                       >
@@ -296,7 +393,6 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                 </div>
               </div>
 
-              {/* 3. Stream Selector */}
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                   <BookOpen className="w-3.5 h-3.5 text-purple-500" /> Subject Stream *
@@ -308,7 +404,7 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                       setStream('bio');
                       setErrorMsg(null);
                     }}
-                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border transition flex items-center justify-center gap-1.5 ${
+                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border flex items-center justify-center gap-1.5 ${
                       stream === 'bio'
                         ? 'bg-emerald-500/20 border-emerald-500 text-emerald-700 dark:text-emerald-300'
                         : 'bg-white/70 dark:bg-slate-900/70 border-slate-300/70 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -323,7 +419,7 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                       setStream('maths');
                       setErrorMsg(null);
                     }}
-                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border transition flex items-center justify-center gap-1.5 ${
+                    className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold border flex items-center justify-center gap-1.5 ${
                       stream === 'maths'
                         ? 'bg-sky-500/20 border-sky-500 text-sky-700 dark:text-sky-300'
                         : 'bg-white/70 dark:bg-slate-900/70 border-slate-300/70 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -335,38 +431,31 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                 </div>
               </div>
 
-              {/* Google Only Sign-Up Button */}
               <button
                 type="button"
                 disabled={loading}
                 onClick={handleGoogleSignUp}
-                className={`w-full py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-3 shadow-md transition ${
+                className={`w-full py-3 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-3 shadow-md ${
                   isSignupComplete
                     ? 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700'
                     : 'bg-slate-200/70 dark:bg-slate-800/50 text-slate-500 dark:text-slate-400 border border-slate-300/50 dark:border-slate-700/60'
                 }`}
               >
-                <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-500 via-red-500 to-amber-400 text-white text-xs font-extrabold flex items-center justify-center">
-                  G
-                </span>
-                {loading ? 'Connecting with Google...' : 'Register with Google'}
+                <GoogleLogo className="w-5 h-5" />
+                {loading ? 'Opening Google...' : 'Register with Google'}
               </button>
 
               {errorMsg && (
-                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-start gap-2 animate-modal-pop">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
-              {/* Switch to Log In */}
               <div className="pt-2 text-center border-t border-slate-200/60 dark:border-slate-800">
                 <p className="text-xs text-slate-600 dark:text-slate-400">
                   Do you have an account on{' '}
-                  <span className="font-bold text-slate-800 dark:text-slate-200">
-                    A/L STUDY HUB PRO
-                  </span>
-                  ?{' '}
+                  <span className="font-bold text-slate-800 dark:text-slate-200">MIND SPARK</span>?{' '}
                   <button
                     type="button"
                     onClick={() => {
@@ -382,30 +471,26 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
             </div>
           ) : (
             <div className="space-y-4">
-              {/* Google Only Log-In Button */}
               <button
                 type="button"
                 disabled={loading}
                 onClick={handleGoogleLogIn}
-                className="w-full py-3.5 px-4 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 font-bold text-sm flex items-center justify-center gap-3 shadow-md transition"
+                className="w-full py-3.5 px-4 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 font-bold text-sm flex items-center justify-center gap-3 shadow-md"
               >
-                <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-blue-500 via-red-500 to-amber-400 text-white text-xs font-extrabold flex items-center justify-center">
-                  G
-                </span>
-                {loading ? 'Signing In...' : 'Log In with Google'}
+                <GoogleLogo className="w-5 h-5" />
+                {loading ? 'Checking Account...' : 'Log In with Google'}
               </button>
 
               {errorMsg && (
-                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
+                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2 animate-modal-pop">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{errorMsg}</span>
                 </div>
               )}
 
-              {/* Switch back to Register */}
               <div className="pt-2 text-center border-t border-slate-200/60 dark:border-slate-800">
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Can&apos;t Log In ?{' '}
+                  Can&apos;t Log In?{' '}
                   <button
                     type="button"
                     onClick={() => {
@@ -423,34 +508,42 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
         </div>
       </div>
 
-      {/* Bottom Compact Action Row: Contact Admin Januzz (WhatsApp) + Admin Portal */}
       <div className="pt-6 flex flex-wrap items-center justify-center gap-2.5">
         <a
-          href="https://wa.me/94762901453?text=Hello%20Admin%20Januzz%2C%20I%20need%20help%20with%20A%2FL%20Study%20Hub%20Pro"
+          href="https://wa.me/94762901453?text=Hello%20Admin%20Januzz%2C%20I%20need%20help%20with%20Mind%20Spark"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#128C7E] dark:text-[#25D366] border border-[#25D366]/35 transition shadow-sm"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#128C7E] dark:text-[#25D366] border border-[#25D366]/35 shadow-sm"
         >
           <WhatsAppIcon className="w-3.5 h-3.5" />
           Contact Admin Januzz
         </a>
 
+        <a
+          href="https://www.tiktok.com/@projects.by.januz?_r=1&_t=ZS-9Bv622T3hl2"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-black hover:bg-neutral-900 text-white border border-white/15 shadow-sm"
+        >
+          <TikTokIcon className="w-3.5 h-3.5 text-white" />
+          Projects By Januzz
+        </a>
+
         <button
           type="button"
           onClick={() => setShowAdminModal(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-sky-500 dark:hover:text-sky-400 bg-white/50 dark:bg-slate-900/50 border border-slate-300/50 dark:border-slate-800 transition"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-sky-500 dark:hover:text-sky-400 bg-white/50 dark:bg-slate-900/50 border border-slate-300/50 dark:border-slate-800"
         >
           <ShieldCheck className="w-3.5 h-3.5" />
           Admin Portal
         </button>
       </div>
 
-      {/* Admin Login Modal */}
       {showAdminModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleAdminLogin}
-            className="glass-card w-full max-w-sm rounded-3xl p-6 space-y-4 relative"
+            className="glass-card animate-modal-pop w-full max-w-sm rounded-3xl p-6 space-y-4 relative"
           >
             <button
               type="button"
@@ -464,9 +557,9 @@ export default function AuthGate({ onAuthenticated }: AuthGateProps) {
                 <Lock className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="font-bold text-base">Admin Control Access</h2>
+                <h2 className="font-bold text-base">Mind Spark Admin Access</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Live Pencil-Edit Mode, Telegram Sync & Analytics
+                  Live Pencil-Edit Mode &amp; Student Analytics
                 </p>
               </div>
             </div>

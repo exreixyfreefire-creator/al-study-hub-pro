@@ -10,19 +10,35 @@ import {
   Send,
   Plus,
   Search,
+  Landmark,
+  ExternalLink,
+  Zap,
+  Pencil,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type {
+  AdminContentBundle,
   AppSettings,
+  FormulaEntry,
+  GovResourceLink,
   PastPaperScore,
   ScheduleTask,
   SubjectId,
 } from '@/lib/types';
 import { SUBJECT_META, UI_TEXT } from '@/lib/i18n';
-import { SL_AL_FORMULA_VAULT, SL_AL_SYLLABUS } from '@/lib/syllabusData';
+import {
+  DEFAULT_GOV_RESOURCES,
+  SL_AL_FORMULA_VAULT,
+  SL_AL_SYLLABUS,
+} from '@/lib/syllabusData';
 
 interface ToolkitTabProps {
   settings: AppSettings;
   isOnline: boolean;
+  bundle: AdminContentBundle;
+  isAdmin: boolean;
+  onUpdateBundle: (next: AdminContentBundle) => void;
   syllabusProgress: Record<string, boolean>;
   onToggleUnit: (unitId: string) => void;
   pastPaperScores: PastPaperScore[];
@@ -33,6 +49,9 @@ interface ToolkitTabProps {
 export default function ToolkitTab({
   settings,
   isOnline,
+  bundle,
+  isAdmin,
+  onUpdateBundle,
   syllabusProgress,
   onToggleUnit,
   pastPaperScores,
@@ -40,11 +59,17 @@ export default function ToolkitTab({
   onImportAiSchedule,
 }: ToolkitTabProps) {
   const t = UI_TEXT[settings.language];
-  const [subTab, setSubTab] = useState<'formulas' | 'syllabus' | 'papers' | 'ai'>('formulas');
+  const [subTab, setSubTab] = useState<
+    'gov' | 'formulas' | 'quickquiz' | 'syllabus' | 'papers' | 'ai'
+  >('gov');
 
-  // Formula Vault filters
+  // Formula Vault state
   const [vaultSubject, setVaultSubject] = useState<'all' | SubjectId>('all');
   const [vaultSearch, setVaultSearch] = useState('');
+  const [editingFormula, setEditingFormula] = useState<FormulaEntry | null>(null);
+
+  // Gov Resources Admin modal
+  const [editingGov, setEditingGov] = useState<GovResourceLink | null>(null);
 
   // Syllabus filter
   const [sylSubject, setSylSubject] = useState<SubjectId>('maths');
@@ -54,6 +79,11 @@ export default function ToolkitTab({
   const [ppSubject, setPpSubject] = useState<SubjectId>('physics');
   const [pp1, setPp1] = useState(38);
   const [pp2, setPp2] = useState(34);
+
+  // Instant AI Quick Quiz state
+  const [quizTopic, setQuizTopic] = useState('Trigonometry General Solutions');
+  const [quizLoading, setQuizLoading] = useState(false);
+  const [quizResult, setQuizResult] = useState('');
 
   // Gemini AI Tutor state
   const [aiMode, setAiMode] = useState<'doubt-solver' | 'quiz' | 'short-notes' | 'study-plan'>(
@@ -68,9 +98,22 @@ export default function ToolkitTab({
     Array<{ dayOffset: number; startTime: string; endTime: string; subject: SubjectId; unit: string }>
   >([]);
 
+  const allGovLinks = useMemo(
+    () =>
+      bundle.govResources && bundle.govResources.length > 0
+        ? bundle.govResources
+        : DEFAULT_GOV_RESOURCES,
+    [bundle.govResources]
+  );
+
+  const allFormulas = useMemo(
+    () => [...(bundle.customFormulas || []), ...SL_AL_FORMULA_VAULT],
+    [bundle.customFormulas]
+  );
+
   const filteredFormulas = useMemo(() => {
     const q = vaultSearch.toLowerCase().trim();
-    return SL_AL_FORMULA_VAULT.filter((f) => {
+    return allFormulas.filter((f) => {
       if (vaultSubject !== 'all' && f.subject !== vaultSubject) return false;
       if (!q) return true;
       return (
@@ -80,12 +123,46 @@ export default function ToolkitTab({
         f.notesSi.toLowerCase().includes(q)
       );
     });
-  }, [vaultSubject, vaultSearch]);
+  }, [allFormulas, vaultSubject, vaultSearch]);
 
   const subjectUnits = useMemo(
     () => SL_AL_SYLLABUS.filter((u) => u.subject === sylSubject),
     [sylSubject]
   );
+
+  const handleSaveGov = (item: GovResourceLink) => {
+    const base =
+      bundle.govResources && bundle.govResources.length > 0
+        ? bundle.govResources
+        : DEFAULT_GOV_RESOURCES;
+    const exists = base.some((x) => x.id === item.id);
+    const next = exists ? base.map((x) => (x.id === item.id ? item : x)) : [item, ...base];
+    onUpdateBundle({ ...bundle, govResources: next });
+    setEditingGov(null);
+  };
+
+  const handleDeleteGov = (id: string) => {
+    const base =
+      bundle.govResources && bundle.govResources.length > 0
+        ? bundle.govResources
+        : DEFAULT_GOV_RESOURCES;
+    onUpdateBundle({ ...bundle, govResources: base.filter((x) => x.id !== id) });
+  };
+
+  const handleSaveFormula = (item: FormulaEntry) => {
+    const base = bundle.customFormulas || [];
+    const exists = base.some((x) => x.id === item.id);
+    const next = exists ? base.map((x) => (x.id === item.id ? item : x)) : [item, ...base];
+    onUpdateBundle({ ...bundle, customFormulas: next });
+    setEditingFormula(null);
+  };
+
+  const handleDeleteCustomFormula = (id: string) => {
+    onUpdateBundle({
+      ...bundle,
+      customFormulas: (bundle.customFormulas || []).filter((x) => x.id !== id),
+    });
+  };
 
   const handleAddScore = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,6 +175,34 @@ export default function ToolkitTab({
       total: pp1 + pp2,
       dateLogged: new Date().toISOString().slice(0, 10),
     });
+  };
+
+  const runInstantQuiz = async (topicOverride?: string) => {
+    if (!isOnline) return;
+    const chosen = topicOverride || quizTopic;
+    setQuizTopic(chosen);
+    setQuizLoading(true);
+    setQuizResult('');
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'quiz',
+          prompt: chosen,
+          language: settings.language,
+          model: settings.geminiModel,
+          apiKey: settings.geminiApiKey || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'AI error');
+      setQuizResult(data.text || '');
+    } catch (err: unknown) {
+      setQuizResult(`⚠️ ${err instanceof Error ? err.message : 'Quiz error'}`);
+    } finally {
+      setQuizLoading(false);
+    }
   };
 
   const handleRunAi = async () => {
@@ -135,9 +240,7 @@ export default function ToolkitTab({
         setAiOutput(data.text || data.raw || '');
       }
     } catch (err: unknown) {
-      setAiOutput(
-        `⚠️ ${err instanceof Error ? err.message : 'Please add your Gemini API Key in Settings.'}`
-      );
+      setAiOutput(`⚠️ ${err instanceof Error ? err.message : 'AI error'}`);
     } finally {
       setAiLoading(false);
     }
@@ -162,15 +265,16 @@ export default function ToolkitTab({
     setAiOutput((prev) => `${prev}\n\n✅ Added ${tasks.length} study blocks to your Schedule tab!`);
   };
 
-  // Line Chart points for Past Papers
   const chartScores = [...pastPaperScores].sort((a, b) => a.year - b.year).slice(-10);
 
   return (
-    <div className="space-y-5">
-      {/* Sub-navigation */}
-      <div className="glass-card rounded-3xl p-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+    <div className="space-y-5 animate-tab-enter">
+      {/* Top Column Switcher (6 columns on desktop, 2-3 on mobile) */}
+      <div className="glass-card rounded-3xl p-2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
         {(
           [
+            { id: 'gov', label: t.govPapers, icon: Landmark },
+            { id: 'quickquiz', label: t.instantQuiz, icon: Zap },
             { id: 'formulas', label: t.formulaVault, icon: BookMarked },
             { id: 'syllabus', label: t.syllabusTracker, icon: CheckSquare },
             { id: 'papers', label: t.pastPapers, icon: LineChart },
@@ -184,25 +288,157 @@ export default function ToolkitTab({
               key={item.id}
               type="button"
               onClick={() => setSubTab(item.id)}
-              className={`py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+              className={`py-2.5 px-2.5 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 ${
                 active
-                  ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-sm'
+                  ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{item.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* 1. FORMULA & TRIGONOMETRY VAULT */}
+      {/* 1. OFFICIAL GOVERNMENT PAST PAPERS & NIE RESOURCE BOOKS */}
+      {subTab === 'gov' && (
+        <div className="space-y-4 animate-tab-enter">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-extrabold text-base">
+                Official Sri Lankan Government Past Papers &amp; NIE Resource Books
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Direct official links to NIE, Department of Examinations (DoE), and e-Thaksalawa
+              </p>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingGov({
+                    id: `gov_${Date.now()}`,
+                    title: '',
+                    subtitle: '',
+                    url: 'https://',
+                    category: 'Past Papers',
+                    subject: 'all',
+                  })
+                }
+                className="px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <Plus className="w-4 h-4" /> Add Paper / Book Preset
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {allGovLinks.map((res) => (
+              <div key={res.id} className="glass-card card-hover rounded-3xl p-5 space-y-3 relative">
+                {isAdmin && (
+                  <div className="absolute top-3 right-3 flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditingGov(res)}
+                      className="p-1.5 rounded-lg bg-amber-500 text-white"
+                      title="Edit Resource"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteGov(res.id)}
+                      className="p-1.5 rounded-lg bg-rose-500 text-white"
+                      title="Delete Resource"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+                <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                  {res.category}
+                </span>
+                <h4 className="font-bold text-sm sm:text-base pr-14">{res.title}</h4>
+                <p className="text-xs text-slate-600 dark:text-slate-400">{res.subtitle}</p>
+                <a
+                  href={res.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 text-xs font-bold"
+                >
+                  Open Official Portal <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 2. INSTANT GEMINI AI PRACTICE QUESTIONS (ක්ෂණික ප්‍රශ්න) */}
+      {subTab === 'quickquiz' && (
+        <div className="glass-card rounded-3xl p-5 space-y-4 animate-tab-enter">
+          <div>
+            <h3 className="font-extrabold text-base flex items-center gap-2">
+              <Zap className="w-5 h-5 text-amber-500" /> Gemini AI Instant A/L Practice Questions
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Tap any syllabus unit or type your own topic to generate 5 A/L-standard MCQs instantly
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'Trigonometry General Solutions',
+              'Organic Chemistry Conversions',
+              'Current Electricity & Kirchhoff',
+              'Photosynthesis C3 vs C4',
+              'Simple Harmonic Motion',
+              'Genetics & Hardy-Weinberg',
+            ].map((presetTopic) => (
+              <button
+                key={presetTopic}
+                type="button"
+                onClick={() => runInstantQuiz(presetTopic)}
+                className="px-3 py-1.5 rounded-full text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-700 dark:text-sky-300 border border-sky-500/30"
+              >
+                ⚡ {presetTopic}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <input
+              type="text"
+              value={quizTopic}
+              onChange={(e) => setQuizTopic(e.target.value)}
+              placeholder="ඕනෑම A/L පාඩමක් ටයිප් කරන්න..."
+              className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-white/75 dark:bg-slate-900/75 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <button
+              type="button"
+              disabled={!isOnline || quizLoading}
+              onClick={() => runInstantQuiz()}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white font-bold text-sm shadow-sm"
+            >
+              {quizLoading ? 'Generating...' : 'Generate 5 MCQs'}
+            </button>
+          </div>
+
+          {quizResult && (
+            <div className="p-4 rounded-2xl bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 whitespace-pre-wrap text-sm leading-relaxed">
+              {quizResult}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. COMPLETE FORMULAS, TRIGONOMETRY & REACTIONS VAULT */}
       {subTab === 'formulas' && (
-        <div className="space-y-4">
+        <div className="space-y-4 animate-tab-enter">
           <div className="glass-card rounded-3xl p-4 flex flex-wrap gap-3 items-center justify-between">
             <div className="flex flex-wrap gap-1.5">
-              {(['all', 'maths', 'bio', 'physics', 'chemistry'] as const).map((sub) => (
+              {(['all', 'maths', 'physics', 'chemistry', 'bio'] as const).map((sub) => (
                 <button
                   key={sub}
                   type="button"
@@ -217,44 +453,87 @@ export default function ToolkitTab({
                 </button>
               ))}
             </div>
-            <div className="relative min-w-[200px] flex-1 max-w-xs">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search sin2A, Ψw, Hardy-Weinberg..."
-                value={vaultSearch}
-                onChange={(e) => setVaultSearch(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-700 text-xs"
-              />
+            <div className="flex items-center gap-2 flex-1 min-w-[200px] justify-end">
+              <div className="relative flex-1 max-w-xs">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search sin2A, PCC, Doppler, Ψw..."
+                  value={vaultSearch}
+                  onChange={(e) => setVaultSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-300/60 dark:border-slate-700 text-xs"
+                />
+              </div>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingFormula({
+                      id: `cf_${Date.now()}`,
+                      subject: 'maths',
+                      category: 'Custom Formula',
+                      title: '',
+                      formula: '',
+                      notesSi: '',
+                      notesEn: '',
+                    })
+                  }
+                  className="px-3 py-2 rounded-xl bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Preset
+                </button>
+              )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredFormulas.map((entry) => (
-              <div key={entry.id} className="glass-card rounded-3xl p-5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
+            {filteredFormulas.map((entry) => {
+              const isCustom = (bundle.customFormulas || []).some((x) => x.id === entry.id);
+              return (
+                <div key={entry.id} className="glass-card card-hover rounded-3xl p-5 space-y-2.5 relative">
+                  {isAdmin && (
+                    <div className="absolute top-3 right-3 flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingFormula(entry)}
+                        className="p-1.5 rounded-lg bg-amber-500 text-white"
+                        title="Edit Formula"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      {isCustom && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomFormula(entry.id)}
+                          className="p-1.5 rounded-lg bg-rose-500 text-white"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <span
-                    className={`px-2.5 py-0.5 rounded-full border font-semibold ${SUBJECT_META[entry.subject].badgeBg}`}
+                    className={`inline-block px-2.5 py-0.5 rounded-full border text-xs font-semibold ${SUBJECT_META[entry.subject].badgeBg}`}
                   >
                     {entry.category}
                   </span>
+                  <h4 className="font-bold text-sm sm:text-base pr-12">{entry.title}</h4>
+                  <div className="p-3 rounded-2xl bg-slate-900 text-sky-300 font-mono text-xs sm:text-sm overflow-x-auto leading-relaxed">
+                    {entry.formula}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {settings.language === 'si' ? entry.notesSi : entry.notesEn}
+                  </p>
                 </div>
-                <h4 className="font-bold text-sm sm:text-base">{entry.title}</h4>
-                <div className="p-3 rounded-2xl bg-slate-900 text-sky-300 font-mono text-xs sm:text-sm overflow-x-auto leading-relaxed">
-                  {entry.formula}
-                </div>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {settings.language === 'si' ? entry.notesSi : entry.notesEn}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* 2. SYLLABUS TRACKER */}
+      {/* 4. SYLLABUS TRACKER */}
       {subTab === 'syllabus' && (
-        <div className="glass-card rounded-3xl p-5 space-y-4">
+        <div className="glass-card rounded-3xl p-5 space-y-4 animate-tab-enter">
           <div className="flex flex-wrap gap-2">
             {(['maths', 'bio', 'physics', 'chemistry'] as SubjectId[]).map((sub) => (
               <button
@@ -303,9 +582,9 @@ export default function ToolkitTab({
         </div>
       )}
 
-      {/* 3. PAST PAPER TRACKER & LINE CHART */}
+      {/* 5. PAST PAPER SCORE CHART */}
       {subTab === 'papers' && (
-        <div className="space-y-4">
+        <div className="space-y-4 animate-tab-enter">
           <form onSubmit={handleAddScore} className="glass-card rounded-3xl p-5 space-y-3">
             <h3 className="font-bold text-sm">Log Past Paper Marks (2015–2026)</h3>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-sm">
@@ -358,7 +637,6 @@ export default function ToolkitTab({
             </div>
           </form>
 
-          {/* Clean SVG Progress Line Graph */}
           <div className="glass-card rounded-3xl p-5 space-y-3">
             <h4 className="font-bold text-sm">Past Paper Score Trend (%)</h4>
             {chartScores.length === 0 ? (
@@ -398,9 +676,9 @@ export default function ToolkitTab({
         </div>
       )}
 
-      {/* 4. GEMINI AI STUDY ASSISTANT */}
+      {/* 6. GEMINI AI STUDY ASSISTANT */}
       {subTab === 'ai' && (
-        <div className="glass-card rounded-3xl p-5 space-y-4">
+        <div className="glass-card rounded-3xl p-5 space-y-4 animate-tab-enter">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-bold text-base flex items-center gap-2">
@@ -438,10 +716,7 @@ export default function ToolkitTab({
           {!isOnline ? (
             <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-sm flex items-center gap-3">
               <WifiOff className="w-5 h-5 text-amber-500 shrink-0" />
-              <span>
-                You are currently offline. Connect to the internet and configure your Gemini API
-                Key in Settings to unlock the AI Study Assistant.
-              </span>
+              <span>You are currently offline. Connect to the internet to unlock Gemini AI.</span>
             </div>
           ) : (
             <div className="space-y-3">
@@ -501,6 +776,109 @@ export default function ToolkitTab({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ADMIN MODAL: Edit / Add Gov Paper or Book Link */}
+      {editingGov && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-card animate-modal-pop w-full max-w-md rounded-3xl p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">Edit Government / Past Paper Link</h3>
+              <button type="button" onClick={() => setEditingGov(null)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              placeholder="Title"
+              value={editingGov.title}
+              onChange={(e) => setEditingGov({ ...editingGov, title: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <input
+              type="text"
+              placeholder="Description"
+              value={editingGov.subtitle}
+              onChange={(e) => setEditingGov({ ...editingGov, subtitle: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <input
+              type="url"
+              placeholder="https://..."
+              value={editingGov.url}
+              onChange={(e) => setEditingGov({ ...editingGov, url: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => handleSaveGov(editingGov)}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm"
+            >
+              Save &amp; Sync Live
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN MODAL: Edit / Add Formula or Reaction Preset */}
+      {editingFormula && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="glass-card animate-modal-pop w-full max-w-md rounded-3xl p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold">Edit Formula / Reaction Preset</h3>
+              <button type="button" onClick={() => setEditingFormula(null)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <select
+              value={editingFormula.subject}
+              onChange={(e) =>
+                setEditingFormula({ ...editingFormula, subject: e.target.value as SubjectId })
+              }
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            >
+              <option value="maths">Combined Maths</option>
+              <option value="physics">Physics</option>
+              <option value="chemistry">Chemistry</option>
+              <option value="bio">Biology</option>
+            </select>
+            <input
+              type="text"
+              placeholder="Category (e.g. Trigonometry / Organic)"
+              value={editingFormula.category}
+              onChange={(e) => setEditingFormula({ ...editingFormula, category: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <input
+              type="text"
+              placeholder="Formula Title"
+              value={editingFormula.title}
+              onChange={(e) => setEditingFormula({ ...editingFormula, title: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <textarea
+              rows={2}
+              placeholder="Equation or Reaction Pathway"
+              value={editingFormula.formula}
+              onChange={(e) => setEditingFormula({ ...editingFormula, formula: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm font-mono"
+            />
+            <input
+              type="text"
+              placeholder="Sinhala Note"
+              value={editingFormula.notesSi}
+              onChange={(e) => setEditingFormula({ ...editingFormula, notesSi: e.target.value })}
+              className="w-full px-3.5 py-2 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => handleSaveFormula(editingFormula)}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm"
+            >
+              Save Formula Live
+            </button>
+          </div>
         </div>
       )}
     </div>

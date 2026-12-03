@@ -12,6 +12,7 @@ import {
   Download,
   Upload,
   LogOut,
+  Volume2,
 } from 'lucide-react';
 import type {
   AnimationLevel,
@@ -22,6 +23,7 @@ import type {
 } from '@/lib/types';
 import { UI_TEXT } from '@/lib/i18n';
 import { exportFullBackup, importFullBackup } from '@/lib/db';
+import { playReminderSound, REMINDER_SOUNDS, type SoundId } from '@/lib/sounds';
 
 interface SettingsTabProps {
   settings: AppSettings;
@@ -97,7 +99,7 @@ export default function SettingsTab({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 animate-tab-enter">
       {/* Language & Theme */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="glass-card rounded-3xl p-5 space-y-3">
@@ -116,7 +118,7 @@ export default function SettingsTab({
                 key={lang.id}
                 type="button"
                 onClick={() => onUpdate({ ...settings, language: lang.id })}
-                className={`py-2.5 rounded-xl text-xs font-bold border transition ${
+                className={`py-2.5 rounded-xl text-xs font-bold border ${
                   settings.language === lang.id
                     ? 'bg-sky-500 text-white border-sky-500'
                     : 'bg-white/60 dark:bg-slate-900/60 border-slate-300/60 dark:border-slate-700'
@@ -138,7 +140,11 @@ export default function SettingsTab({
                 { id: 'light', label: 'Light', icon: Sun },
                 { id: 'dark', label: 'Dark', icon: Moon },
                 { id: 'system', label: 'System', icon: Monitor },
-              ] as Array<{ id: ThemeMode; label: string; icon: React.ComponentType<{ className?: string }> }>
+              ] as Array<{
+                id: ThemeMode;
+                label: string;
+                icon: React.ComponentType<{ className?: string }>;
+              }>
             ).map((mode) => {
               const Icon = mode.icon;
               return (
@@ -146,7 +152,7 @@ export default function SettingsTab({
                   key={mode.id}
                   type="button"
                   onClick={() => onUpdate({ ...settings, theme: mode.id })}
-                  className={`py-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 transition ${
+                  className={`py-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 ${
                     settings.theme === mode.id
                       ? 'bg-sky-500 text-white border-sky-500'
                       : 'bg-white/60 dark:bg-slate-900/60 border-slate-300/60 dark:border-slate-700'
@@ -157,6 +163,54 @@ export default function SettingsTab({
               );
             })}
           </div>
+        </div>
+      </div>
+
+      {/* 10 Loud Reminder Alarm Sounds & Volume Control */}
+      <div className="glass-card rounded-3xl p-5 space-y-4">
+        <h3 className="font-bold text-sm flex items-center gap-2">
+          <Volume2 className="w-4 h-4 text-rose-500" /> Reminder Alarm Sound (10 Loud Tones)
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+          <select
+            value={settings.reminderSound || 'classic_bell'}
+            onChange={(e) => {
+              const snd = e.target.value as SoundId;
+              onUpdate({ ...settings, reminderSound: snd });
+              playReminderSound(snd, settings.reminderVolume ?? 0.9);
+            }}
+            className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 text-sm font-semibold"
+          >
+            {REMINDER_SOUNDS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {settings.language === 'si' ? s.labelSi : s.labelEn}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() =>
+              playReminderSound(settings.reminderSound || 'classic_bell', settings.reminderVolume ?? 0.9)
+            }
+            className="py-2.5 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+          >
+            <Volume2 className="w-4 h-4" /> Test Loud Sound
+          </button>
+        </div>
+        <div className="space-y-1">
+          <div className="flex justify-between text-xs font-semibold">
+            <span>Alarm Volume</span>
+            <span>{Math.round((settings.reminderVolume ?? 0.9) * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={0.2}
+            max={1.0}
+            step={0.1}
+            value={settings.reminderVolume ?? 0.9}
+            onChange={(e) => onUpdate({ ...settings, reminderVolume: Number(e.target.value) })}
+            className="w-full accent-rose-500"
+          />
         </div>
       </div>
 
@@ -174,7 +228,7 @@ export default function SettingsTab({
                 type="button"
                 onClick={() => onUpdate({ ...settings, font: font.id })}
                 style={{ fontFamily: font.cssVar }}
-                className={`p-3.5 rounded-2xl text-left border transition ${
+                className={`p-3.5 rounded-2xl text-left border ${
                   active
                     ? 'bg-sky-500/15 border-sky-500 ring-1 ring-sky-500'
                     : 'bg-white/60 dark:bg-slate-900/60 border-slate-300/60 dark:border-slate-700'
@@ -190,10 +244,10 @@ export default function SettingsTab({
         </div>
       </div>
 
-      {/* Legacy Device Performance Controls */}
+      {/* Visual & Legacy Device Performance Controls */}
       <div className="glass-card rounded-3xl p-5 space-y-4">
         <h3 className="font-bold text-sm flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-emerald-500" /> Visual & Legacy Device Performance
+          <Sliders className="w-4 h-4 text-emerald-500" /> Visual &amp; Animation Performance Controls
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
@@ -223,7 +277,7 @@ export default function SettingsTab({
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  { id: 'full', label: 'Full' },
+                  { id: 'full', label: 'Full Smooth' },
                   { id: 'reduced', label: 'Reduced' },
                   { id: 'off', label: 'Off' },
                 ] as Array<{ id: AnimationLevel; label: string }>
@@ -249,7 +303,7 @@ export default function SettingsTab({
       {/* Exam Config & Gemini AI Settings */}
       <div className="glass-card rounded-3xl p-5 space-y-4">
         <h3 className="font-bold text-sm flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-sky-500" /> Exam Target & Gemini AI Configuration
+          <Sparkles className="w-4 h-4 text-sky-500" /> Exam Target &amp; Gemini AI Configuration
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           <div>
@@ -280,11 +334,11 @@ export default function SettingsTab({
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-500 block mb-1">
-              Personal Gemini API Key (Saved Locally)
+              Personal Gemini API Key (Optional)
             </label>
             <input
               type="password"
-              placeholder="AIzaSy... (Optional if server key is set)"
+              placeholder="Leave empty to use shared server key"
               value={settings.geminiApiKey}
               onChange={(e) => onUpdate({ ...settings, geminiApiKey: e.target.value })}
               className="w-full px-3.5 py-2 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-300 dark:border-slate-700"
@@ -299,13 +353,17 @@ export default function SettingsTab({
               onChange={(e) =>
                 onUpdate({
                   ...settings,
-                  geminiModel: e.target.value as 'gemini-2.5-pro' | 'gemini-2.5-flash',
+                  geminiModel: e.target.value as
+                    | 'gemini-3.8-flash'
+                    | 'gemini-3.5-flash-lite'
+                    | 'gemini-2.5-pro',
                 })
               }
               className="w-full px-3.5 py-2 rounded-xl bg-white/70 dark:bg-slate-900/70 border border-slate-300 dark:border-slate-700"
             >
-              <option value="gemini-2.5-pro">gemini-2.5-pro (Default • Deep Reasoning)</option>
-              <option value="gemini-2.5-flash">gemini-2.5-flash (Fast & Free-Tier Friendly)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash (Latest Recommended)</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Ultra Fast)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro (Deep Reasoning)</option>
             </select>
           </div>
         </div>

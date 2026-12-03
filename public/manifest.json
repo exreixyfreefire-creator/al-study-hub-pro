@@ -1,16 +1,16 @@
 {
-  "id": "/?source=pwa",
-  "name": "A/L Study Hub Pro — Sri Lanka Science & Maths",
-  "short_name": "A/L Study Hub",
-  "description": "Offline-first Sri Lankan G.C.E. A/L Science & Maths Study App with Recordings & PDFs, Telegram Sync, Formula Vault, Schedule, Pomodoro & Gemini AI.",
-  "start_url": "/?source=pwa",
+  "id": "/",
+  "name": "Mind Spark",
+  "short_name": "Mind Spark",
+  "description": "Mind Spark — Offline-first Sri Lankan G.C.E. A/L Science & Maths Study App with Class Recordings, Formula Vault, Schedule, Pomodoro, Study Games & Gemini AI.",
+  "start_url": "/",
   "scope": "/",
-  "display": "fullscreen",
+  "display": "standalone",
   "display_override": ["fullscreen", "standalone", "window-controls-overlay"],
   "orientation": "portrait-primary",
-  "background_color": "#060b18",
-  "theme_color": "#0ea5e9",
-  "lang": "si",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "lang": "en",
   "dir": "ltr",
   "categories": ["education", "productivity", "books"],
   "prefer_related_applications": false,
@@ -36,14 +36,14 @@
   ],
   "shortcuts": [
     {
-      "name": "Recordings & Docs",
+      "name": "Class & Recordings",
       "short_name": "Recordings",
       "url": "/?tab=recordings",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "A/L Study Timer",
-      "short_name": "Pomodoro",
+      "name": "Mind Spark Focus",
+      "short_name": "Focus",
       "url": "/?tab=studylog",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
     }

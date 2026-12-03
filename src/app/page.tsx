@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Clock,
   Wrench,
+  Gamepad2,
   Settings,
   Wifi,
   WifiOff,
@@ -29,19 +30,21 @@ import { dbGet, dbSet } from '@/lib/db';
 import { DEFAULT_ADMIN_BUNDLE } from '@/lib/defaultTeachers';
 import { fetchCloudContentBundle, saveCloudContentBundle } from '@/lib/firebase';
 import { UI_TEXT } from '@/lib/i18n';
+import { playReminderSound } from '@/lib/sounds';
 import AuthGate from '@/components/AuthGate';
 import DashboardTab from '@/components/DashboardTab';
 import RecordingsTab from '@/components/RecordingsTab';
 import ScheduleTab from '@/components/ScheduleTab';
 import StudyLogTab from '@/components/StudyLogTab';
 import ToolkitTab from '@/components/ToolkitTab';
+import GamesTab from '@/components/GamesTab';
 import SettingsTab from '@/components/SettingsTab';
 import AdminAnalyticsModal from '@/components/AdminAnalyticsModal';
 
-type TabId = 'dashboard' | 'recordings' | 'schedule' | 'studylog' | 'toolkit' | 'settings';
+type TabId = 'dashboard' | 'recordings' | 'schedule' | 'studylog' | 'toolkit' | 'games' | 'settings';
 
 const DEFAULT_SETTINGS: AppSettings = {
-  language: 'si',
+  language: 'en',
   theme: 'system',
   font: 'jakarta',
   glassIntensity: 2,
@@ -49,8 +52,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   examDate: BATCH_EXAM_DATES['2027'],
   dailyTargetMinutes: 360,
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.8-flash',
   soundChimeEnabled: true,
+  reminderSound: 'classic_bell',
+  reminderVolume: 0.9,
   stream: 'bio',
   batch: '2027',
 };
@@ -68,7 +73,7 @@ export default function HomePage() {
   const [session, setSession] = useState<UserSession | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [isOnline, setIsOnline] = useState(true);
-  const [activeLearners, setActiveLearners] = useState(142);
+  const [totalStudents, setTotalStudents] = useState<number | null>(null);
 
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [schedule, setSchedule] = useState<ScheduleTask[]>([]);
@@ -79,26 +84,44 @@ export default function HomePage() {
   const [syncBadge, setSyncBadge] = useState<string>('');
   const [showAnalytics, setShowAnalytics] = useState(false);
 
-  const playChime = useCallback(() => {
-    if (typeof window === 'undefined') return;
+  const triggerAlarmSound = useCallback(() => {
+    playReminderSound(settings.reminderSound || 'classic_bell', settings.reminderVolume ?? 0.9);
+  }, [settings.reminderSound, settings.reminderVolume]);
+
+  const fetchStudentCount = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.onLine) return;
     try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.18);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.65);
+      const res = await fetch('/api/analytics', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.totalUsers === 'number') {
+          setTotalStudents(data.totalUsers);
+        }
+      }
     } catch {
-      // ignore
+      // ignore offline
+    }
+  }, []);
+
+  const pullLatestAdminContent = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.onLine) return;
+    const cloud = await fetchCloudContentBundle();
+    if (cloud && cloud.teachers?.length) {
+      const merged = { ...DEFAULT_ADMIN_BUNDLE, ...cloud };
+      setAdminBundle(merged);
+      await dbSet('adminBundle', merged);
+      return;
+    }
+    try {
+      const res = await fetch('/api/sync', { cache: 'no-store' });
+      const data = await res.json();
+      if (data?.bundle?.teachers?.length) {
+        const merged = { ...DEFAULT_ADMIN_BUNDLE, ...data.bundle };
+        setAdminBundle(merged);
+        await dbSet('adminBundle', merged);
+      }
+    } catch {
+      // keep local
     }
   }, []);
 
@@ -123,32 +146,18 @@ export default function HomePage() {
     setAdminBundle({ ...DEFAULT_ADMIN_BUNDLE, ...savedBundle });
     setHydrated(true);
 
-    if (typeof navigator !== 'undefined' && navigator.onLine) {
-      const cloud = await fetchCloudContentBundle();
-      if (cloud && cloud.teachers?.length) {
-        const merged = { ...DEFAULT_ADMIN_BUNDLE, ...cloud };
-        setAdminBundle(merged);
-        await dbSet('adminBundle', merged);
-      } else {
-        fetch('/api/sync', { cache: 'no-store' })
-          .then((r) => r.json())
-          .then((data) => {
-            if (data?.bundle?.teachers?.length) {
-              const merged = { ...DEFAULT_ADMIN_BUNDLE, ...data.bundle };
-              setAdminBundle(merged);
-              dbSet('adminBundle', merged);
-            }
-          })
-          .catch(() => {});
-      }
-    }
-  }, []);
+    await Promise.all([pullLatestAdminContent(), fetchStudentCount()]);
+  }, [pullLatestAdminContent, fetchStudentCount]);
 
   useEffect(() => {
     loadAllLocalData();
     if (typeof window !== 'undefined') {
       setIsOnline(navigator.onLine);
-      const onOnline = () => setIsOnline(true);
+      const onOnline = () => {
+        setIsOnline(true);
+        pullLatestAdminContent();
+        fetchStudentCount();
+      };
       const onOffline = () => setIsOnline(false);
       window.addEventListener('online', onOnline);
       window.addEventListener('offline', onOffline);
@@ -162,15 +171,26 @@ export default function HomePage() {
         window.removeEventListener('offline', onOffline);
       };
     }
-  }, [loadAllLocalData]);
+  }, [loadAllLocalData, pullLatestAdminContent, fetchStudentCount]);
 
+  // Live background sync so student devices reflect Admin edits immediately
   useEffect(() => {
-    if (!isOnline) return;
+    if (!isOnline || !session || session.role === 'admin') return;
     const id = setInterval(() => {
-      setActiveLearners((prev) => Math.max(95, prev + Math.floor(Math.random() * 5) - 2));
-    }, 12000);
+      pullLatestAdminContent();
+    }, 25000);
     return () => clearInterval(id);
-  }, [isOnline]);
+  }, [isOnline, session, pullLatestAdminContent]);
+
+  // Refresh real registered student count from Admin Analytics
+  useEffect(() => {
+    if (!isOnline || !session) return;
+    fetchStudentCount();
+    const id = setInterval(() => {
+      fetchStudentCount();
+    }, 60000);
+    return () => clearInterval(id);
+  }, [isOnline, session, fetchStudentCount]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -191,6 +211,7 @@ export default function HomePage() {
     if (settings.animationLevel === 'reduced') root.classList.add('anim-reduced');
   }, [settings]);
 
+  // Loud Exact-Time & 5-Minute Warning Reminder Engine
   useEffect(() => {
     const id = setInterval(() => {
       const now = new Date();
@@ -207,7 +228,7 @@ export default function HomePage() {
 
           if (diff === 5 && !task.notified5Min) {
             changed = true;
-            if (settings.soundChimeEnabled) playChime();
+            if (settings.soundChimeEnabled) triggerAlarmSound();
             if ('Notification' in window && Notification.permission === 'granted') {
               new Notification('⏰ 5 Minutes Until Study Block', {
                 body: `${task.unit} starts at ${task.startTime}`,
@@ -217,7 +238,7 @@ export default function HomePage() {
           }
           if (diff === 0 && !task.notifiedExact) {
             changed = true;
-            if (settings.soundChimeEnabled) playChime();
+            if (settings.soundChimeEnabled) triggerAlarmSound();
             if ('Notification' in window && Notification.permission === 'granted') {
               new Notification('🚀 Time to Study!', {
                 body: `${task.unit} (${task.startTime}–${task.endTime})`,
@@ -230,9 +251,9 @@ export default function HomePage() {
         if (changed) dbSet('schedule', next);
         return changed ? next : prev;
       });
-    }, 30000);
+    }, 20000);
     return () => clearInterval(id);
-  }, [settings.soundChimeEnabled, playChime]);
+  }, [settings.soundChimeEnabled, triggerAlarmSound]);
 
   const handleUpdateAdminBundle = async (next: AdminContentBundle) => {
     const stamped: AdminContentBundle = {
@@ -242,7 +263,7 @@ export default function HomePage() {
     };
     setAdminBundle(stamped);
     await dbSet('adminBundle', stamped);
-    setSyncBadge('Syncing to Students...');
+    setSyncBadge('Syncing Live...');
 
     await Promise.all([
       saveCloudContentBundle(stamped),
@@ -252,14 +273,14 @@ export default function HomePage() {
         body: JSON.stringify({ bundle: stamped }),
       }).catch(() => {}),
     ]);
-    setSyncBadge('Live Synced ✓');
+    setSyncBadge('Synced Live ✓');
     setTimeout(() => setSyncBadge(''), 3000);
   };
 
   if (!hydrated) {
     return (
       <div className="min-h-screen study-canvas flex items-center justify-center text-slate-600 dark:text-slate-300 text-sm font-semibold">
-        Loading A/L Study Hub Pro...
+        Loading Mind Spark...
       </div>
     );
   }
@@ -279,6 +300,7 @@ export default function HomePage() {
           };
           setSettings(updatedSettings);
           await dbSet('settings', updatedSettings);
+          fetchStudentCount();
         }}
       />
     );
@@ -295,10 +317,11 @@ export default function HomePage() {
   }> = [
     { id: 'dashboard', label: t.navDashboard, shortLabel: 'Home', icon: LayoutDashboard },
     { id: 'recordings', label: t.navRecordings, shortLabel: 'Telegram', icon: Send },
-    { id: 'schedule', label: t.navSchedule, shortLabel: 'Schedule', icon: CalendarDays },
-    { id: 'studylog', label: t.navStudyLog, shortLabel: 'Log', icon: Clock },
+    { id: 'schedule', label: t.navSchedule, shortLabel: 'Plan', icon: CalendarDays },
+    { id: 'studylog', label: t.navStudyLog, shortLabel: 'Focus', icon: Clock },
     { id: 'toolkit', label: t.navToolkit, shortLabel: 'Toolkit', icon: Wrench },
-    { id: 'settings', label: t.navSettings, shortLabel: 'Settings', icon: Settings },
+    { id: 'games', label: t.navGames, shortLabel: 'Games', icon: Gamepad2 },
+    { id: 'settings', label: t.navSettings, shortLabel: 'Set', icon: Settings },
   ];
 
   return (
@@ -309,7 +332,7 @@ export default function HomePage() {
           <div className="space-y-6">
             <div className="px-2 pt-1">
               <h1 className="text-lg font-extrabold tracking-tight">
-                A/L Study Hub <span className="text-sky-500">Pro</span>
+                Mind <span className="text-sky-500">Spark</span>
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {session.name} • {isAdmin ? 'Admin Mode' : `${session.batch} A/L`}
@@ -325,9 +348,9 @@ export default function HomePage() {
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`w-full px-3.5 py-2.5 rounded-2xl text-sm font-semibold flex items-center gap-3 transition text-left ${
+                    className={`w-full px-3.5 py-2.5 rounded-2xl text-sm font-semibold flex items-center gap-3 text-left ${
                       active
-                        ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20'
+                        ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/25'
                         : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
                     }`}
                   >
@@ -366,9 +389,12 @@ export default function HomePage() {
               {isOnline ? t.onlinePill : t.offlinePill}
             </span>
 
-            {isOnline && (
+            {isOnline && totalStudents !== null && (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-semibold">
-                <Users className="w-3.5 h-3.5" /> {activeLearners} {t.activeStudents}
+                <Users className="w-3.5 h-3.5" />{' '}
+                {totalStudents === 1
+                  ? '1 Student Trusts Us'
+                  : `${totalStudents} Students Trust Us`}
               </span>
             )}
           </div>
@@ -392,116 +418,150 @@ export default function HomePage() {
         </header>
 
         {activeTab === 'dashboard' && (
-          <DashboardTab
-            settings={settings}
-            schedule={schedule}
-            studyLogs={studyLogs}
-            adminBundle={adminBundle}
-            isAdmin={isAdmin}
-            onUpdateAnnouncement={(announcement) =>
-              handleUpdateAdminBundle({ ...adminBundle, announcement })
-            }
-            onQuickJump={(tab) => setActiveTab(tab)}
-          />
+          <div key="dashboard" className="animate-tab-enter">
+            <DashboardTab
+              settings={settings}
+              schedule={schedule}
+              studyLogs={studyLogs}
+              adminBundle={adminBundle}
+              isAdmin={isAdmin}
+              onUpdateAnnouncement={(announcement) =>
+                handleUpdateAdminBundle({ ...adminBundle, announcement })
+              }
+              onQuickJump={(tab) => setActiveTab(tab)}
+            />
+          </div>
         )}
 
         {activeTab === 'recordings' && (
-          <RecordingsTab
-            language={settings.language}
-            bundle={adminBundle}
-            isAdmin={isAdmin}
-            onUpdateBundle={handleUpdateAdminBundle}
-          />
+          <div key="recordings" className="animate-tab-enter">
+            <RecordingsTab
+              language={settings.language}
+              bundle={adminBundle}
+              isAdmin={isAdmin}
+              onUpdateBundle={handleUpdateAdminBundle}
+            />
+          </div>
         )}
 
         {activeTab === 'schedule' && (
-          <ScheduleTab
-            language={settings.language}
-            tasks={schedule}
-            onAddTask={(task) => {
-              const next = [...schedule, task];
-              setSchedule(next);
-              dbSet('schedule', next);
-            }}
-            onToggleComplete={(id) => {
-              const next = schedule.map((s) =>
-                s.id === id ? { ...s, completed: !s.completed } : s
-              );
-              setSchedule(next);
-              dbSet('schedule', next);
-            }}
-            onToggleReminder={(id) => {
-              const next = schedule.map((s) =>
-                s.id === id ? { ...s, reminderEnabled: !s.reminderEnabled } : s
-              );
-              setSchedule(next);
-              dbSet('schedule', next);
-            }}
-            onDeleteTask={(id) => {
-              const next = schedule.filter((s) => s.id !== id);
-              setSchedule(next);
-              dbSet('schedule', next);
-            }}
-            onTestChime={playChime}
-          />
+          <div key="schedule" className="animate-tab-enter">
+            <ScheduleTab
+              language={settings.language}
+              tasks={schedule}
+              reminderSound={settings.reminderSound || 'classic_bell'}
+              onChangeSound={(sound) => {
+                const next = { ...settings, reminderSound: sound };
+                setSettings(next);
+                dbSet('settings', next);
+                playReminderSound(sound, settings.reminderVolume ?? 0.9);
+              }}
+              onAddTask={(task) => {
+                const next = [...schedule, task];
+                setSchedule(next);
+                dbSet('schedule', next);
+              }}
+              onToggleComplete={(id) => {
+                const next = schedule.map((s) =>
+                  s.id === id ? { ...s, completed: !s.completed } : s
+                );
+                setSchedule(next);
+                dbSet('schedule', next);
+              }}
+              onToggleReminder={(id) => {
+                const next = schedule.map((s) =>
+                  s.id === id ? { ...s, reminderEnabled: !s.reminderEnabled } : s
+                );
+                setSchedule(next);
+                dbSet('schedule', next);
+              }}
+              onDeleteTask={(id) => {
+                const next = schedule.filter((s) => s.id !== id);
+                setSchedule(next);
+                dbSet('schedule', next);
+              }}
+              onTestChime={triggerAlarmSound}
+            />
+          </div>
         )}
 
         {activeTab === 'studylog' && (
-          <StudyLogTab
-            language={settings.language}
-            logs={studyLogs}
-            onAddLog={(entry) => {
-              const next = [entry, ...studyLogs];
-              setStudyLogs(next);
-              dbSet('studyLogs', next);
-            }}
-            onPlayChime={playChime}
-          />
+          <div key="studylog" className="animate-tab-enter">
+            <StudyLogTab
+              language={settings.language}
+              logs={studyLogs}
+              onAddLog={(entry) => {
+                const next = [entry, ...studyLogs];
+                setStudyLogs(next);
+                dbSet('studyLogs', next);
+              }}
+              onPlayChime={triggerAlarmSound}
+            />
+          </div>
         )}
 
         {activeTab === 'toolkit' && (
-          <ToolkitTab
-            settings={settings}
-            isOnline={isOnline}
-            syllabusProgress={syllabusProgress}
-            onToggleUnit={(unitId) => {
-              const next = { ...syllabusProgress, [unitId]: !syllabusProgress[unitId] };
-              setSyllabusProgress(next);
-              dbSet('syllabusProgress', next);
-            }}
-            pastPaperScores={pastPaperScores}
-            onAddScore={(score) => {
-              const next = [...pastPaperScores, score];
-              setPastPaperScores(next);
-              dbSet('pastPaperScores', next);
-            }}
-            onImportAiSchedule={(tasks) => {
-              const next = [...schedule, ...tasks];
-              setSchedule(next);
-              dbSet('schedule', next);
-            }}
-          />
+          <div key="toolkit" className="animate-tab-enter">
+            <ToolkitTab
+              settings={settings}
+              isOnline={isOnline}
+              bundle={adminBundle}
+              isAdmin={isAdmin}
+              onUpdateBundle={handleUpdateAdminBundle}
+              syllabusProgress={syllabusProgress}
+              onToggleUnit={(unitId) => {
+                const next = { ...syllabusProgress, [unitId]: !syllabusProgress[unitId] };
+                setSyllabusProgress(next);
+                dbSet('syllabusProgress', next);
+              }}
+              pastPaperScores={pastPaperScores}
+              onAddScore={(score) => {
+                const next = [...pastPaperScores, score];
+                setPastPaperScores(next);
+                dbSet('pastPaperScores', next);
+              }}
+              onImportAiSchedule={(tasks) => {
+                const next = [...schedule, ...tasks];
+                setSchedule(next);
+                dbSet('schedule', next);
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === 'games' && (
+          <div key="games" className="animate-tab-enter">
+            <GamesTab
+              language={settings.language}
+              bundle={adminBundle}
+              isAdmin={isAdmin}
+              onUpdateBundle={handleUpdateAdminBundle}
+              onPlaySound={triggerAlarmSound}
+            />
+          </div>
         )}
 
         {activeTab === 'settings' && (
-          <SettingsTab
-            settings={settings}
-            onUpdate={(next) => {
-              setSettings(next);
-              dbSet('settings', next);
-            }}
-            onLogout={async () => {
-              setSession(null);
-              await dbSet('userSession', null);
-            }}
-            onBackupImported={loadAllLocalData}
-          />
+          <div key="settings" className="animate-tab-enter">
+            <SettingsTab
+              settings={settings}
+              onUpdate={(next) => {
+                setSettings(next);
+                dbSet('settings', next);
+              }}
+              onLogout={async () => {
+                setSession(null);
+                await dbSet('userSession', null);
+              }}
+              onBackupImported={loadAllLocalData}
+            />
+          </div>
         )}
       </main>
 
-      {/* Mobile Glassmorphic Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 px-2 pt-2 pb-safe bg-white/85 dark:bg-slate-950/85 backdrop-blur-md border-t border-slate-200/70 dark:border-slate-800">
-        <div className="grid grid-cols-6 gap-1 max-w-lg mx-auto">
+      {/* Mobile Glassmorphic Bottom Navigation (7 Tabs) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 px-1.5 pt-2 pb-safe bg-white/90 dark:bg-slate-950/90 backdrop-blur-md border-t border-slate-200/70 dark:border-slate-800">
+        <div className="grid grid-cols-7 gap-0.5 max-w-lg mx-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -510,14 +570,14 @@ export default function HomePage() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center py-1.5 rounded-xl transition ${
+                className={`flex flex-col items-center justify-center py-1.5 rounded-xl ${
                   active
-                    ? 'text-sky-600 dark:text-sky-400 bg-sky-500/10'
+                    ? 'text-sky-600 dark:text-sky-400 bg-sky-500/12'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-semibold mt-0.5 truncate max-w-full px-0.5">
+                <Icon className="w-4 h-4" />
+                <span className="text-[9px] font-bold mt-0.5 truncate max-w-full">
                   {item.shortLabel}
                 </span>
               </button>
